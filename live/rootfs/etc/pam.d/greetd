@@ -1,5 +1,5 @@
 #%PAM-1.0
-# Oculus Desktop network installer: PAM stack for the liveuser autologin through greetd.
+# Orbylis Desktop network installer: PAM stack for the liveuser autologin through greetd.
 auth       substack    system-auth
 auth       include     postlogin
 

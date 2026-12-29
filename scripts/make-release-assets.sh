@@ -5,7 +5,7 @@
 set -euo pipefail
 OUT=${1:?outdir}; ISO=${2:?iso}; QCOW2=${3:?qcow2}
 LIMIT=${LIMIT:-1900M}          # parts stay below 2 GiB
-BASE=$(basename "$ISO" .iso)   # e.g. oculus-desktop-27.0-x86_64, set by build-live-iso.sh
+BASE=$(basename "$ISO" .iso)   # e.g. orbylis-desktop-27.0-x86_64, set by build-live-iso.sh
 mkdir -p "$OUT"
 cp "$ISO" "$OUT/$BASE.iso"
 xz -T0 -6 -c "$QCOW2" > "$OUT/$BASE.qcow2.xz"

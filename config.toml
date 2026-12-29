@@ -1,5 +1,5 @@
 # bootc-image-builder blueprint for RELEASE disk images (qcow2/raw).
-# Deliberately has NO user and no password: the first boot runs oculus-initial-setup, which creates the
+# Deliberately has NO user and no password: the first boot runs orbylis-initial-setup, which creates the
 # first account. For a throw-away test VM with a login, use config.dev.toml (make dev-qcow2).
 # Reference: https://osbuild.org/docs/bootc/
 

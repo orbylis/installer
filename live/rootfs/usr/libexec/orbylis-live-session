@@ -1,9 +1,9 @@
 #!/bin/sh
-# Oculus Desktop Live ISO session (greetd initial_session for liveuser).
+# Orbylis Desktop Live ISO session (greetd initial_session for liveuser).
 # Starts the installer session (Try / Install). "Try" sets the demo-mode flag through the installer
 # daemon and logs the installer session out; this script then starts the Pantheon desktop. Choosing
-# "Install Oculus Desktop" in that desktop ends it again and returns here to the installer.
-FLAG=/run/oculus-live/demo-mode
+# "Install Orbylis Desktop" in that desktop ends it again and returns here to the installer.
+FLAG=/run/orbylis-live/demo-mode
 export XDG_SESSION_TYPE=wayland
 
 # greetd starts this as soon as logind is up; the virtual GPU/seat can still be settling, in which case

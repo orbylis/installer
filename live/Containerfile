@@ -1,21 +1,21 @@
 # syntax=docker/dockerfile:1
-# Oculus Desktop network installer: a small live system that only runs the installer. The operating system
+# Orbylis Desktop network installer: a small live system that only runs the installer. The operating system
 # itself is downloaded from the registry during installation, so it is not part of this image.
 # liveuser, autologin and the installer exist ONLY here, never in os-image.
 ARG FEDORA_VERSION=45
-ARG PANTHEON_REPO_IMAGE=ghcr.io/oculus-desktop/pantheon-repo:latest
+ARG PANTHEON_REPO_IMAGE=ghcr.io/orbylis/pantheon-repo:latest
 # The OS image the installer will install. The live system boots the very same kernel (and modules), so the
 # kernel the NVIDIA compatibility gate approved for the image is the one the installer runs.
-ARG OS_IMAGE=ghcr.io/oculus-desktop/os-image:latest
+ARG OS_IMAGE=ghcr.io/orbylis/os-image:latest
 FROM ${PANTHEON_REPO_IMAGE} AS pantheon-repo
 FROM ${OS_IMAGE} AS os-image
 
 FROM quay.io/fedora/fedora:${FEDORA_VERSION}
 # The release stream this installer installs, i.e. os-image:<VERSION_ID>; installed systems keep tracking it
-ARG IMGREF=ghcr.io/oculus-desktop/os-image:latest
+ARG IMGREF=ghcr.io/orbylis/os-image:latest
 
 RUN --mount=type=bind,from=pantheon-repo,source=/repo,target=/localrepo \
-    printf '[oculus-pantheon]\nname=Oculus Pantheon (build-time)\nbaseurl=file:///localrepo\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/oculus-pantheon.repo \
+    printf '[orbylis-pantheon]\nname=Orbylis Pantheon (build-time)\nbaseurl=file:///localrepo\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/orbylis-pantheon.repo \
     && dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs install --allowerasing \
         linux-firmware dracut-live \
         iwlwifi-mvm-firmware iwlwifi-mld-firmware iwlwifi-dvm-firmware iwlbluetooth-firmware \
@@ -29,21 +29,21 @@ RUN --mount=type=bind,from=pantheon-repo,source=/repo,target=/localrepo \
         # GTK 4 gets the system font, icon theme and colours from the settings portal. Nothing pulled it in once
         # gparted left the image, and the installer then showed the stock Adwaita look.
         xdg-desktop-portal xdg-desktop-portal-gtk \
-        oculus-release oculus-backgrounds oculus-installer oculus-stylesheet oculus-icons attr \
-        plymouth plymouth-plugin-two-step plymouth-scripts oculus-plymouth-theme oculus-afterimage \
-    ; rc=$?; rm -f /etc/yum.repos.d/oculus-pantheon.repo; dnf clean all; exit $rc
+        orbylis-release orbylis-backgrounds orbylis-installer orbylis-stylesheet orbylis-icons attr \
+        plymouth plymouth-plugin-two-step plymouth-scripts orbylis-plymouth-theme orbylis-afterimage \
+    ; rc=$?; rm -f /etc/yum.repos.d/orbylis-pantheon.repo; dnf clean all; exit $rc
 
-# Fail the build if the settings portal is missing (the installer would lose its Oculus look)
+# Fail the build if the settings portal is missing (the installer would lose its Orbylis look)
 RUN test -x /usr/libexec/xdg-desktop-portal && test -x /usr/libexec/xdg-desktop-portal-gtk \
     && ls /usr/share/themes/io.elementary.stylesheet.blueberry/gtk-4.0/gtk.css /usr/share/icons/elementary/index.theme >/dev/null
 
 # Kernel, initramfs inputs and modules come from the OS image (single kernel, see os-image/nvidia/pin-kernel.sh)
 COPY --from=os-image /usr/lib/modules /usr/lib/modules
 # The words the installer makes recovery keys from
-COPY --from=os-image /usr/share/oculus/wordlist /usr/share/oculus/wordlist
+COPY --from=os-image /usr/share/orbylis/wordlist /usr/share/orbylis/wordlist
 RUN test "$(ls /usr/lib/modules | wc -l)" = 1 && test -e /usr/lib/modules/*/vmlinuz
 
-# The installer labels existing Windows partitions by mounting NTFS read-only (oculus-installer daemon/BootcBackend.vala
+# The installer labels existing Windows partitions by mounting NTFS read-only (orbylis-installer daemon/BootcBackend.vala
 # detect_os): in-kernel ntfs3 first, then the ntfs-3g installed above. Report which one this kernel offers.
 RUN if ls /usr/lib/modules/*/kernel/fs/ntfs3/ntfs3.ko* >/dev/null 2>&1; then echo "live: ntfs3 module present"; \
     else echo "live: WARNING: no ntfs3 module in the os-image kernel; NTFS probing will use ntfs-3g (FUSE)"; fi
@@ -56,7 +56,7 @@ RUN ls /usr/lib/firmware/iwlwifi-so-a0-gf-a0-*.ucode* /usr/lib/firmware/iwlwifi-
 # The same quiet, branded start as the installed system: its splash settings, the font in the initramfs and the greetd
 # unit that hands the splash over to the first compositor
 COPY --from=os-image /etc/plymouth/plymouthd.conf /etc/plymouth/plymouthd.conf
-COPY --from=os-image /usr/lib/dracut/modules.d/46oculus-plymouth-font /usr/lib/dracut/modules.d/46oculus-plymouth-font
+COPY --from=os-image /usr/lib/dracut/modules.d/46orbylis-plymouth-font /usr/lib/dracut/modules.d/46orbylis-plymouth-font
 COPY --from=os-image /etc/systemd/system/greetd.service /etc/systemd/system/greetd.service
 
 COPY live/rootfs/ /
@@ -64,16 +64,16 @@ COPY live/rootfs/ /
 RUN useradd --create-home --groups wheel --shell /bin/bash --comment "Live User" liveuser \
     && passwd --delete liveuser \
     && chmod 0440 /etc/sudoers.d/liveuser \
-    && chmod 0755 /usr/libexec/oculus-live-session \
-    && mkdir -p /usr/lib/oculus-installer && echo "$IMGREF" > /usr/lib/oculus-installer/imgref \
+    && chmod 0755 /usr/libexec/orbylis-live-session \
+    && mkdir -p /usr/lib/orbylis-installer && echo "$IMGREF" > /usr/lib/orbylis-installer/imgref \
     # gnome-session requires gdm, which owns display-manager.service; point it at greetd instead
     && glib-compile-schemas /usr/share/glib-2.0/schemas \
     && ln -sf /usr/lib/systemd/system/greetd.service /etc/systemd/system/display-manager.service \
-    && systemctl enable NetworkManager.service com.oculusdesktop.InstallerDaemon.service oculus-afterimage.socket \
+    && systemctl enable NetworkManager.service org.orbylis.InstallerDaemon.service orbylis-afterimage.socket \
     && systemctl set-default graphical.target
 
 # Initramfs that can boot from the ISO (dmsquash-live)
 RUN kver="$(cd /usr/lib/modules && echo *)" \
-    && dracut --force --no-hostonly --add "dmsquash-live plymouth oculus-plymouth-font" --kver "$kver" "/usr/lib/modules/$kver/initramfs-live.img" \
+    && dracut --force --no-hostonly --add "dmsquash-live plymouth orbylis-plymouth-font" --kver "$kver" "/usr/lib/modules/$kver/initramfs-live.img" \
     && lsinitrd "/usr/lib/modules/$kver/initramfs-live.img" | grep -q dmsquash-live \
-    && lsinitrd "/usr/lib/modules/$kver/initramfs-live.img" | grep -q 'usr/share/plymouth/themes/oculus/oculus.plymouth'
+    && lsinitrd "/usr/lib/modules/$kver/initramfs-live.img" | grep -q 'usr/share/plymouth/themes/orbylis/orbylis.plymouth'

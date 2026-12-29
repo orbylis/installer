@@ -25,13 +25,13 @@ set default=0
 # No menu unless asked for (Esc), so the maker's logo stays up until the boot splash
 set timeout_style=hidden
 set timeout=3
-search --no-floppy --set=root --label OCULUS-LIVE
-menuentry 'Start Oculus Desktop' {
-    linux /images/pxeboot/vmlinuz root=live:LABEL=OCULUS-LIVE rd.live.image rd.live.overlay.overlayfs=1 selinux=0 quiet rhgb plymouth.ignore-serial-consoles vt.global_cursor_default=0
+search --no-floppy --set=root --label ORBYLIS-LIVE
+menuentry 'Start Orbylis Desktop' {
+    linux /images/pxeboot/vmlinuz root=live:LABEL=ORBYLIS-LIVE rd.live.image rd.live.overlay.overlayfs=1 selinux=0 quiet rhgb plymouth.ignore-serial-consoles vt.global_cursor_default=0
     initrd /images/pxeboot/initrd.img
 }
-menuentry 'Start Oculus Desktop (basic graphics)' {
-    linux /images/pxeboot/vmlinuz root=live:LABEL=OCULUS-LIVE rd.live.image rd.live.overlay.overlayfs=1 selinux=0 nomodeset
+menuentry 'Start Orbylis Desktop (basic graphics)' {
+    linux /images/pxeboot/vmlinuz root=live:LABEL=ORBYLIS-LIVE rd.live.image rd.live.overlay.overlayfs=1 selinux=0 nomodeset
     initrd /images/pxeboot/initrd.img
 }
 GRUB
@@ -43,14 +43,14 @@ cp /work/grub.cfg "$ISO/EFI/BOOT/grub.cfg"
 mkdir -p "$ISO/EFI/fedora" && cp /work/grub.cfg "$ISO/EFI/fedora/grub.cfg"
 # El Torito / ESP image carrying the same files
 truncate -s 48M /work/efiboot.img
-mkfs.fat -F 12 -n OCULUSEFI /work/efiboot.img >/dev/null
+mkfs.fat -F 12 -n ORBYLISEFI /work/efiboot.img >/dev/null
 mmd -i /work/efiboot.img ::/EFI ::/EFI/BOOT ::/EFI/fedora
 mcopy -i /work/efiboot.img "$ISO"/EFI/BOOT/* ::/EFI/BOOT/
 mcopy -i /work/efiboot.img /work/grub.cfg ::/EFI/fedora/grub.cfg
 cp /work/efiboot.img "$ISO/images/efiboot.img"
 
 echo "== ISO"
-xorriso -as mkisofs -o "/out/$ISO_NAME" -V OCULUS-LIVE -J -R -joliet-long -iso-level 3 -rational-rock \
+xorriso -as mkisofs -o "/out/$ISO_NAME" -V ORBYLIS-LIVE -J -R -joliet-long -iso-level 3 -rational-rock \
     -eltorito-alt-boot -e images/efiboot.img -no-emul-boot \
     -append_partition 2 0xef /work/efiboot.img -appended_part_as_gpt \
     "$ISO"

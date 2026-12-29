@@ -9,7 +9,7 @@ on:
     inputs:
       image:
         description: Image reference (tag or digest)
-        default: ghcr.io/oculus-desktop/os-image:latest
+        default: ghcr.io/orbylis/os-image:latest
 
 concurrency:
   group: build-installer-images
@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # client_payload.image is already pinned by digest (os-image sends name@sha256:...), so the ISO and QCOW2 use the exact same image
-  IMAGE: ${{ github.event.client_payload.image || inputs.image || 'ghcr.io/oculus-desktop/os-image:latest' }}
+  IMAGE: ${{ github.event.client_payload.image || inputs.image || 'ghcr.io/orbylis/os-image:latest' }}
 
 jobs:
   build:
@@ -37,7 +37,7 @@ jobs:
       - name: Pull image
         run: |
           sudo podman pull "$IMAGE"
-          # Release name comes from VERSION_ID in the image's os-release (oculus-release package)
+          # Release name comes from VERSION_ID in the image's os-release (orbylis-release package)
           echo "BASENAME=$(sudo scripts/image-version.sh "$IMAGE")" >> "$GITHUB_ENV"
 
       - name: Build network-install ISO
@@ -89,10 +89,10 @@ jobs:
           tag="$(date -u +%Y.%m.%d)-$(echo "${GITHUB_RUN_ID}" | tail -c 5)"
           digest="${{ github.event.client_payload.image_digest }}"
           gh release create "$tag" release/* \
-            --title "Oculus Desktop $tag" \
+            --title "Orbylis Desktop $tag" \
             --notes "Built from \`$IMAGE\` (tag \`$IMAGE_TAG\`, digest \`${digest:-unknown}\`).
 
-          Verify: \`sha256sum -c SHA256SUMS\` and \`cosign verify-blob --bundle F.sigstore.json --certificate-identity-regexp 'https://github.com/oculus-desktop/installer/' --certificate-oidc-issuer https://token.actions.githubusercontent.com F\`.
+          Verify: \`sha256sum -c SHA256SUMS\` and \`cosign verify-blob --bundle F.sigstore.json --certificate-identity-regexp 'https://github.com/orbylis/installer/' --certificate-oidc-issuer https://token.actions.githubusercontent.com F\`.
           Files ending in \`.partNN\` are pieces of one file: \`cat F.part* > F\`."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
@@ -113,9 +113,9 @@ jobs:
         id: app
         uses: actions/create-github-app-token@v1
         with:
-          app-id: ${{ secrets.OCULUS_APP_ID }}
-          private-key: ${{ secrets.OCULUS_APP_PRIVATE_KEY }}
-          owner: oculus-desktop
+          app-id: ${{ secrets.ORBYLIS_APP_ID }}
+          private-key: ${{ secrets.ORBYLIS_APP_PRIVATE_KEY }}
+          owner: orbylis
           repositories: website
 
       - name: Notify website
@@ -123,4 +123,4 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           jq '{event_type: "installer-release", client_payload: .}' payload.json \
-            | gh api repos/oculus-desktop/website/dispatches --input -
+            | gh api repos/orbylis/website/dispatches --input -

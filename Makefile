@@ -1,4 +1,4 @@
-IMAGE  ?= ghcr.io/oculus-desktop/os-image:latest
+IMAGE  ?= ghcr.io/orbylis/os-image:latest
 BIB    ?= quay.io/centos-bootc/bootc-image-builder:latest
 OUT    ?= $(CURDIR)/output
 ROOTFS ?= btrfs
@@ -29,7 +29,7 @@ iso:
 qcow2:
 	$(call bib,qcow2,config.toml)
 
-# Local test VM disk with a known oculus/oculus login. NEVER publish this.
+# Local test VM disk with a known orbylis/orbylis login. NEVER publish this.
 dev-qcow2:
 	$(call bib,qcow2,config.dev.toml)
 
