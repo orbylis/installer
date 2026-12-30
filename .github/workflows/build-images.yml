@@ -40,14 +40,6 @@ jobs:
           # Release name comes from VERSION_ID in the image's os-release (orbylis-release package)
           echo "BASENAME=$(sudo scripts/image-version.sh "$IMAGE")" >> "$GITHUB_ENV"
 
-      # The first ISO waits for an image with the fixed first-run setup and the Orbylis wallpapers
-      - name: Check the image has the release fixes
-        run: |
-          sudo podman run --rm "$IMAGE" sh -c '
-            grep -q CREATE_TIMEOUT /usr/libexec/orbylis-initial-setup-apply &&
-            echo "143607cbe2a382f85f617974c77587c9ca2b94120a6030e46f76941af32daa95  /usr/share/backgrounds/orbylis-watson-day.jpg" | sha256sum -c' || {
-              echo "::error::this image predates the fixes; no installer built"; exit 1; }
-
       - name: Build network-install ISO
         run: |
           # Root podman; the image is only read for VERSION_ID
