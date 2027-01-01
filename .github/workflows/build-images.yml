@@ -1,33 +1,53 @@
 name: Build installer images
 
-# Triggered by os-image after it has built, signed and pushed a new image (event `os-image-release`,
-# client_payload: image_tag, image_digest, image), or by hand.
+# Started by os-image (workflow_dispatch) after it has built, signed and pushed a new image, or by hand.
+# repository_dispatch is what os-image sent before: remove it once it has moved.
 on:
   repository_dispatch:
     types: [os-image-release]
   workflow_dispatch:
     inputs:
       image:
-        description: Image reference (tag or digest)
+        description: Image reference (tag or digest) of ghcr.io/orbylis/os-image
         default: ghcr.io/orbylis/os-image:latest
+      image_tag:
+        description: Its dated tag, for the release notes
+        default: manual
+      image_digest:
+        description: Its digest, for the release notes
+        default: ""
 
 concurrency:
   group: build-installer-images
   cancel-in-progress: false
 
 env:
-  # client_payload.image is already pinned by digest (os-image sends name@sha256:...), so the ISO and QCOW2 use the exact same image
-  IMAGE: ${{ github.event.client_payload.image || inputs.image || 'ghcr.io/orbylis/os-image:latest' }}
+  # os-image sends the image pinned by digest (name@sha256:...), so the ISO and QCOW2 use the exact same image. These
+  # come from whoever started the run: they are checked below, and reach the shell only through the environment.
+  IMAGE: ${{ inputs.image || github.event.client_payload.image || 'ghcr.io/orbylis/os-image:latest' }}
+  IMAGE_TAG: ${{ inputs.image_tag || github.event.client_payload.image_tag || 'manual' }}
+  IMAGE_DIGEST: ${{ inputs.image_digest || github.event.client_payload.image_digest }}
 
 jobs:
   build:
+    # Only main and the release branches publish installers
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/orbylis/release/') || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
       packages: read
     steps:
+      - name: Check what was asked for
+        run: |
+          [[ $IMAGE =~ ^ghcr\.io/orbylis/os-image(:[A-Za-z0-9._-]+|@sha256:[0-9a-f]{64})$ ]] || { echo "not our OS image"; exit 1; }
+          [[ $IMAGE_TAG =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad image tag"; exit 1; }
+          [[ -z $IMAGE_DIGEST || $IMAGE_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad image digest"; exit 1; }
+
       - uses: actions/checkout@v4
+
+      # It deletes releases: never with a broken script
+      - run: tests/test-prune-releases.sh
 
       - name: Free disk space
         run: |
@@ -66,7 +86,7 @@ jobs:
           scripts/make-release-assets.sh "$PWD/release" "output/iso/$BASENAME.iso" output/qcow2/qcow2/disk.qcow2
           echo "ASSETS<<EOF" >> "$GITHUB_ENV"; ls release | grep -v '^SHA256SUMS' >> "$GITHUB_ENV"; echo EOF >> "$GITHUB_ENV"
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       - name: Sign assets (keyless)
         working-directory: release
@@ -84,13 +104,11 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE_TAG: ${{ github.event.client_payload.image_tag || 'manual' }}
         run: |
           tag="$(date -u +%Y.%m.%d)-$(echo "${GITHUB_RUN_ID}" | tail -c 5)"
-          digest="${{ github.event.client_payload.image_digest }}"
           gh release create "$tag" release/* \
             --title "Orbylis Desktop $tag" \
-            --notes "Built from \`$IMAGE\` (tag \`$IMAGE_TAG\`, digest \`${digest:-unknown}\`).
+            --notes "Built from \`$IMAGE\` (tag \`$IMAGE_TAG\`, digest \`${IMAGE_DIGEST:-unknown}\`).
 
           Verify: \`sha256sum -c SHA256SUMS\` and \`cosign verify-blob --bundle F.sigstore.json --certificate-identity-regexp 'https://github.com/orbylis/installer/' --certificate-oidc-issuer https://token.actions.githubusercontent.com F\`.
           Files ending in \`.partNN\` are pieces of one file: \`cat F.part* > F\`."
@@ -102,7 +120,7 @@ jobs:
           tag='${{ steps.release.outputs.tag }}'
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag"
           jq -n --arg tag "$tag" --arg base "$base" --arg image "$IMAGE" \
-            --arg digest '${{ github.event.client_payload.image_digest }}' \
+            --arg digest "$IMAGE_DIGEST" \
             --arg name "$BASENAME" --rawfile sums release/SHA256SUMS --argjson bundle "$BUNDLE" '
             ($sums | split("\n") | map(select(length>0) | split("  ") | {key: .[1], value: .[0]}) | from_entries) as $s
             | {version: $tag, image: $image, image_digest: $digest, base_url: $base, bundle: $bundle,
@@ -111,7 +129,7 @@ jobs:
 
       - name: Create dispatch token
         id: app
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
         with:
           app-id: ${{ secrets.ORBYLIS_APP_ID }}
           private-key: ${{ secrets.ORBYLIS_APP_PRIVATE_KEY }}
@@ -122,5 +140,14 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
-          jq '{event_type: "installer-release", client_payload: .}' payload.json \
-            | gh api repos/orbylis/website/dispatches --input -
+          jq -n --arg ref "$GITHUB_REF_NAME" --rawfile payload payload.json '{ref: $ref, inputs: {payload: $payload}}' \
+            | gh api repos/orbylis/website/actions/workflows/update-downloads.yml/dispatches --input -
+
+      # The development version keeps one installer: older ones of the same version go once the website offers this one.
+      # Release branches keep theirs.
+      - name: Delete the installers this one replaces
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+        run: scripts/prune-releases.sh "$NEW_TAG" "$BASENAME" https://orbylis.org/downloads.json
