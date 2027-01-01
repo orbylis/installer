@@ -20,10 +20,11 @@ cat "$tmp/site.json"
 EOF2
 chmod +x "$tmp/bin/"*
 run() { : > "$tmp/deleted"; PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=orbylis/installer WAIT_TRIES=2 WAIT_SECONDS=0 \
-    "$here/scripts/prune-releases.sh" new orbylis-desktop-27.1-x86_64 https://example.invalid/downloads.json >/dev/null; }
+    "$here/scripts/prune-releases.sh" new orbylis-desktop-27.1-x86_64 "${1:-https://example.invalid/downloads.json}" >/dev/null; }
 expect() { [ "$(cat "$tmp/deleted")" = "$1" ] || { echo "FAIL $2: deleted '$(cat "$tmp/deleted")'"; exit 1; }; }
 
 echo '{"version":"old"}' > "$tmp/site.json"; run; expect "" "the website still offers the old one"
 echo 'not json' > "$tmp/site.json"; run; expect "" "the website is broken"
 echo '{"version":"new"}' > "$tmp/site.json"; run; expect "old" "only older releases of the same version"
+echo '{"version":"stable"}' > "$tmp/site.json"; run -; expect "old" "a branch the website does not offer"
 echo PASS
