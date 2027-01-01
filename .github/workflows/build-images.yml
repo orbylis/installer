@@ -49,33 +49,58 @@ jobs:
         with: {repository: orbylis/.github, ref: main, path: shared, persist-credentials: false}
       # Fails for a release past its end of life: nothing is published from it
       - run: python3 -I shared/ci/eol.py resolve "$GITHUB_REF"
+      # The signing keys, the signature policy and the package repository's setup that the live system is built with: from
+      # os-image's branch of the same name (main for a tag), never from the image being checked
+      - uses: actions/checkout@v4
+        with:
+          repository: orbylis/os-image
+          ref: ${{ startsWith(github.ref, 'refs/heads/orbylis/release/') && github.ref_name || 'main' }}
+          path: os-src
+          persist-credentials: false
 
       # It deletes releases: never with a broken script
       - run: tests/test-prune-releases.sh
+      - run: tests/test-verify-image.sh && tests/test-live-iso.sh
 
       - name: Free disk space
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           df -h /
 
+      # cosign 2.x reads the signature format os-image writes
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        with:
+          cosign-release: v2.6.6
+
+      # Nothing of the image is pulled or run unless it is what was asked for and our key signed it. The later steps
+      # use only the pinned reference this prints.
+      - name: Verify the OS image
+        run: |
+          scripts/verify-image.sh os-src/rootfs/usr/share/orbylis/keys > pinned.env
+          cat pinned.env >> "$GITHUB_ENV"
+
       - name: Pull image
         run: |
-          sudo podman pull "$IMAGE"
+          sudo podman pull "$PINNED_IMAGE"
           # Release name comes from VERSION_ID in the image's os-release (orbylis-release package)
-          echo "BASENAME=$(sudo scripts/image-version.sh "$IMAGE")" >> "$GITHUB_ENV"
+          echo "BASENAME=$(sudo scripts/image-version.sh "$PINNED_IMAGE")" >> "$GITHUB_ENV"
 
       - name: Build network-install ISO
         run: |
           # Root podman; the image is only read for VERSION_ID
-          sudo PODMAN=podman PULL=0 IMAGE="$IMAGE" scripts/build-live-iso.sh "$PWD/output/iso"
+          # A release branch's installer takes its packages from that release's repository
+          repo=ghcr.io/orbylis/orbylis-repo:latest
+          case "$GITHUB_REF" in refs/heads/orbylis/release/*) repo=ghcr.io/orbylis/orbylis-repo:${GITHUB_REF_NAME#orbylis/release/} ;; esac
+          sudo PODMAN=podman PULL=0 IMAGE="$PINNED_IMAGE" ORBYLIS_REPO_IMAGE="$repo" OS_SRC="$PWD/os-src" \
+            scripts/build-live-iso.sh "$PWD/output/iso"
 
       - name: Build release QCOW2 (no user; first boot runs initial setup)
         run: |
           sudo mkdir -p output/qcow2
           # The installed system follows the name it was built from: its version's tag, not the digest, which would
           # never update
-          FOLLOW="ghcr.io/orbylis/os-image:$(sudo scripts/image-version.sh --version "$IMAGE")"
-          sudo podman tag "$IMAGE" "$FOLLOW"
+          FOLLOW="ghcr.io/orbylis/os-image:$(sudo scripts/image-version.sh --version "$PINNED_IMAGE")"
+          sudo podman tag "$PINNED_IMAGE" "$FOLLOW"
           sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
             -v "$PWD/config.toml:/config.toml:ro" -v "$PWD/output/qcow2:/output" \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
@@ -93,8 +118,6 @@ jobs:
           sudo chown -R "$USER" output
           scripts/make-release-assets.sh "$PWD/release" "output/iso/$BASENAME.iso" output/qcow2/qcow2/disk.qcow2
           echo "ASSETS<<EOF" >> "$GITHUB_ENV"; ls release | grep -v '^SHA256SUMS' >> "$GITHUB_ENV"; echo EOF >> "$GITHUB_ENV"
-
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       - name: Sign assets (keyless)
         working-directory: release
@@ -116,7 +139,7 @@ jobs:
           tag="$(date -u +%Y.%m.%d)-$(echo "${GITHUB_RUN_ID}" | tail -c 5)"
           gh release create "$tag" release/* \
             --title "Orbylis Desktop $tag" \
-            --notes "Built from \`$IMAGE\` (tag \`$IMAGE_TAG\`, digest \`${IMAGE_DIGEST:-unknown}\`).
+            --notes "Built from \`$PINNED_IMAGE\` (tag \`$IMAGE_TAG\`, digest \`$PINNED_DIGEST\`).
 
           Verify: \`sha256sum -c SHA256SUMS\` and \`cosign verify-blob --bundle F.sigstore.json --certificate-identity-regexp 'https://github.com/orbylis/installer/' --certificate-oidc-issuer https://token.actions.githubusercontent.com F\`.
           Files ending in \`.partNN\` are pieces of one file: \`cat F.part* > F\`."
@@ -127,8 +150,8 @@ jobs:
         run: |
           tag='${{ steps.release.outputs.tag }}'
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag"
-          jq -n --arg tag "$tag" --arg base "$base" --arg image "$IMAGE" \
-            --arg digest "$IMAGE_DIGEST" \
+          jq -n --arg tag "$tag" --arg base "$base" --arg image "$PINNED_IMAGE" \
+            --arg digest "$PINNED_DIGEST" \
             --arg name "$BASENAME" --rawfile sums release/SHA256SUMS --argjson bundle "$BUNDLE" '
             ($sums | split("\n") | map(select(length>0) | split("  ") | {key: .[1], value: .[0]}) | from_entries) as $s
             | {version: $tag, image: $image, image_digest: $digest, base_url: $base, bundle: $bundle,

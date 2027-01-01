@@ -13,7 +13,7 @@ Release images for **Orbylis Desktop**: a small network-install ISO, and a QCOW2
 There is no "Try" mode: the live system has no desktop. The session logs `liveuser` in through greetd and starts the installer.
 
 ## Build locally
-Needs podman and ~10 GB free disk (the os-image is only read for its VERSION_ID). QEMU + OVMF to try the result.
+Needs podman, skopeo, ~10 GB free disk (the os-image is only read for its VERSION_ID) and a checkout of [os-image](https://github.com/orbylis/os-image) next to this one (or `OS_SRC=<path>`): the live system takes its signing keys, signature policy and package repository setup from it. QEMU + OVMF to try the result.
 ```bash
 make iso                      # output/iso/orbylis-desktop-<VERSION_ID>-x86_64.iso
 make qcow2                    # release VM image, no user
@@ -27,4 +27,4 @@ Use a local image with `make iso IMAGE=localhost/os-image:dev PULL=0`.
 GPT: 512 MiB ESP (FAT32, `/boot/efi`), 1 GiB `/boot` (ext4) and root (Btrfs, optionally LUKS2, unlocked by a passphrase or the TPM). The downloaded image is held in a temporary directory on root, deleted after deployment. There is no swap partition; swap is zram (`zram-generator-defaults`), as on Fedora Workstation. The installer needs a disk of at least about 30 GiB. See [ADR 0004](https://github.com/orbylis/docs/blob/main/adr/0004-modern-system-primitives.md) and `orbylis-installer`'s `daemon/BootcBackend.vala`.
 
 ## CI and release pipeline
-`.github/workflows/build-images.yml` runs when `os-image` publishes (`repository_dispatch` `os-image-release`) or manually. It builds the ISO and QCOW2 from the same image digest, splits files above GitHub's 2 GiB asset limit, writes `SHA256SUMS`, signs every file with keyless cosign, creates a GitHub Release and notifies `website` (`installer-release`). The full chain is described in [docs/release-pipeline.md](https://github.com/orbylis/docs/blob/main/release-pipeline.md).
+`.github/workflows/build-images.yml` runs when `os-image` publishes (`repository_dispatch` `os-image-release`) or manually. Before pulling, it checks that the tag and digest it was given are one image and that our key signed it (`scripts/verify-image.sh`). It builds the ISO and QCOW2 from that digest, splits files above GitHub's 2 GiB asset limit, writes `SHA256SUMS`, signs every file with keyless cosign, creates a GitHub Release and notifies `website` (`installer-release`). The full chain is described in [docs/release-pipeline.md](https://github.com/orbylis/docs/blob/main/release-pipeline.md).

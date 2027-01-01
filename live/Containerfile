@@ -3,19 +3,30 @@
 # itself is downloaded from the registry during installation, so it is not part of this image.
 # liveuser, autologin and the installer exist ONLY here, never in os-image.
 ARG FEDORA_VERSION=45
-ARG PANTHEON_REPO_IMAGE=ghcr.io/orbylis/pantheon-repo:latest
+# Orbylis's signed package repository, pinned by digest (scripts/build-live-iso.sh resolves the tag)
+ARG ORBYLIS_REPO_IMAGE=ghcr.io/orbylis/orbylis-repo:latest
+# 1: the RPMs and repodata must be signed with the packages key. 0 only for a local test with an unsigned repo.
+ARG ORBYLIS_REPO_GPGCHECK=1
+# Besides these images the build needs the build context "os-src": a trusted checkout of orbylis/os-image. The repo
+# setup, the signing keys and the signature policy come from there, never from anything they are used to verify.
 # The OS image the installer will install. The live system boots the very same kernel (and modules), so the
 # kernel the NVIDIA compatibility gate approved for the image is the one the installer runs.
 ARG OS_IMAGE=ghcr.io/orbylis/os-image:latest
-FROM ${PANTHEON_REPO_IMAGE} AS pantheon-repo
+FROM ${ORBYLIS_REPO_IMAGE} AS orbylis-repo
 FROM ${OS_IMAGE} AS os-image
 
 FROM quay.io/fedora/fedora:${FEDORA_VERSION}
 # The release stream this installer installs, i.e. os-image:<VERSION_ID>; installed systems keep tracking it
 ARG IMGREF=ghcr.io/orbylis/os-image:latest
 
-RUN --mount=type=bind,from=pantheon-repo,source=/repo,target=/localrepo \
-    printf '[orbylis-pantheon]\nname=Orbylis Pantheon (build-time)\nbaseurl=file:///localrepo\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/orbylis-pantheon.repo \
+ARG ORBYLIS_REPO_IMAGE
+ARG ORBYLIS_REPO_GPGCHECK
+RUN case "$ORBYLIS_REPO_GPGCHECK:$ORBYLIS_REPO_IMAGE" in 0:*|*@sha256:*) ;; *) echo "orbylis-repo is not pinned by digest" >&2; exit 1 ;; esac
+
+RUN --mount=type=bind,from=orbylis-repo,source=/repo,target=/localrepo \
+    --mount=type=bind,from=os-src,source=ci,target=/ci \
+    --mount=type=bind,from=os-src,source=rootfs/usr/share/orbylis/keys,target=/orbylis-keys \
+    ORBYLIS_REPO_GPGCHECK=${ORBYLIS_REPO_GPGCHECK} /ci/write-orbylis-repo.sh \
     && dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs install --allowerasing \
         linux-firmware dracut-live \
         iwlwifi-mvm-firmware iwlwifi-mld-firmware iwlwifi-dvm-firmware iwlbluetooth-firmware \
@@ -26,6 +37,7 @@ RUN --mount=type=bind,from=pantheon-repo,source=/repo,target=/localrepo \
         gnome-settings-daemon \
         ntfs-3g \
         tpm2-tss \
+        jq \
         # GTK 4 gets the system font, icon theme and colours from the settings portal. Nothing pulled it in once
         # gparted left the image, and the installer then showed the stock Adwaita look.
         xdg-desktop-portal xdg-desktop-portal-gtk \
@@ -60,6 +72,19 @@ COPY --from=os-image /usr/lib/dracut/modules.d/46orbylis-plymouth-font /usr/lib/
 COPY --from=os-image /etc/systemd/system/greetd.service /etc/systemd/system/greetd.service
 
 COPY live/rootfs/ /
+
+# The installer downloads the OS image: the same signature policy as on an installed system (os-image's Containerfile
+# asserts the same), so it accepts only what our keys signed, and records on the new system that updates must be signed
+COPY --from=os-src rootfs/etc/containers/policy.json /etc/containers/policy.json
+COPY --from=os-src rootfs/etc/containers/registries.d/orbylis.yaml /etc/containers/registries.d/orbylis.yaml
+COPY --from=os-src rootfs/usr/share/orbylis/keys/ /usr/share/orbylis/keys/
+RUN grep -q 'BEGIN PUBLIC KEY' /usr/share/orbylis/keys/orbylis-os.pub \
+    && grep -q 'BEGIN PUBLIC KEY' /usr/share/orbylis/keys/orbylis-os-backup.pub \
+    && grep -q 'BEGIN PUBLIC KEY' /usr/share/orbylis/keys/orbylis-models.pub \
+    && jq -e '.default[0].type == "reject" and .transports.docker["ghcr.io/orbylis/os-image"][0].type == "sigstoreSigned"' \
+         /etc/containers/policy.json >/dev/null \
+    && jq -e '.transports.docker["ghcr.io/orbylis/models"][0].type == "sigstoreSigned"' /etc/containers/policy.json >/dev/null \
+    && grep -A1 'ghcr.io/orbylis/os-image:' /etc/containers/registries.d/orbylis.yaml | grep -q 'use-sigstore-attachments: true'
 
 RUN useradd --create-home --groups wheel --shell /bin/bash --comment "Live User" liveuser \
     && passwd --delete liveuser \
